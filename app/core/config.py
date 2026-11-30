@@ -1,0 +1,43 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    env: Literal["dev", "test", "prod"] = "dev"
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/cinemabite"
+    database_echo: bool = False
+
+    # Used to derive order access tokens. Changing it invalidates existing order links.
+    secret_key: str = "dev-insecure-change-me"
+
+    cors_origins: list[str] = ["http://localhost:5173"]
+    # Base URL of the customer web app, used to build the order status link.
+    customer_app_url: str = "http://localhost:5173"
+
+    # How long an ordering session stays valid after the showtime ends.
+    session_grace_minutes: int = 15
+    # SSE keep-alive interval.
+    sse_ping_seconds: int = 15
+
+    @model_validator(mode="after")
+    def _check_prod_secrets(self) -> "Settings":
+        if self.env == "prod" and (self.secret_key.startswith("dev-") or len(self.secret_key) < 32):
+            raise ValueError("SECRET_KEY must be set to a random value of at least 32 characters in prod")
+        return self
+
+    @property
+    def dev_routes_enabled(self) -> bool:
+        return self.env in ("dev", "test")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()
