@@ -53,7 +53,7 @@ async def seed_demo(db: AsyncSession, now: datetime) -> SeedResult:
         auditorium=screens[2],
         movie_title="Demo Movie",
         starts_at=now - timedelta(minutes=15),
-        ends_at=now + timedelta(minutes=105),
+        ends_at=now + timedelta(hours=12),
     )
     db.add(showtime)
 
