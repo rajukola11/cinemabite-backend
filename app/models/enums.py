@@ -59,3 +59,9 @@ class OrderingClosedReason(StrEnum):
     CLOSED_FOR_SHOWTIME = "closed_for_showtime"
     ORDERING_DISABLED = "ordering_disabled"
     ORDERING_PAUSED = "ordering_paused"
+
+
+class StaffRole(StrEnum):
+    KITCHEN = "kitchen"  # prepares orders
+    RUNNER = "runner"  # delivers orders
+    MANAGER = "manager"  # everything, incl. cancelling and (later) menu and settings

@@ -10,8 +10,9 @@ from app.core.clock import utcnow
 from app.core.errors import AppError
 from app.core.security import verify_order_access_token
 from app.db.session import get_db
-from app.models import Order
+from app.models import Order, StaffSession, StaffUser
 from app.services import sessions as session_service
+from app.services import staff_auth
 from app.services.orders import load_order
 from app.services.sessions import SessionContext
 
@@ -57,3 +58,28 @@ async def get_authorized_order(
 
 
 AuthorizedOrder = Annotated[Order, Depends(get_authorized_order)]
+
+
+# ---------- staff ----------
+
+_staff_bearer = HTTPBearer(auto_error=False, description="Staff token from POST /staff/auth/login")
+
+
+class StaffContext:
+    def __init__(self, staff: StaffUser, session: StaffSession) -> None:
+        self.staff = staff
+        self.session = session
+
+
+async def get_staff_context(
+    db: DbSession,
+    now: Now,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_staff_bearer)],
+) -> StaffContext:
+    if credentials is None:
+        raise AppError(401, "staff_session_invalid", "Please sign in.")
+    staff, session = await staff_auth.load_staff(db, credentials.credentials, now)
+    return StaffContext(staff, session)
+
+
+CurrentStaff = Annotated[StaffContext, Depends(get_staff_context)]

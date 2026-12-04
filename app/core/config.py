@@ -21,6 +21,8 @@ class Settings(BaseSettings):
 
     # How long an ordering session stays valid after the showtime ends.
     session_grace_minutes: int = 15
+    # Staff login lifetime (one shift).
+    staff_session_hours: int = 14
     # SSE keep-alive interval.
     sse_ping_seconds: int = 15
 

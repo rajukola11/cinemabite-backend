@@ -5,6 +5,7 @@ asyncpg>=0.30
 alembic>=1.14
 pydantic>=2.9,<3
 pydantic-settings>=2.6
+argon2-cffi>=23.1
 
 # dev
 pytest>=8.3

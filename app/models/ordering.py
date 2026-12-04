@@ -52,6 +52,8 @@ class Order(UUIDPk, Timestamps, Base):
     vat_cents: Mapped[int]
     notes: Mapped[str | None] = mapped_column(Text)
 
+    cancel_reason: Mapped[str | None] = mapped_column(String(200))
+
     payment_provider: Mapped[str | None] = mapped_column(String(20))
     payment_reference: Mapped[str | None] = mapped_column(String(255), unique=True)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -91,6 +93,8 @@ class OrderStatusEvent(UUIDPk, Base):
 
     order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
     status: Mapped[OrderStatus] = mapped_column(str_enum(OrderStatus))
+    # Who made the change: a staff member, or None for the customer/payment provider.
+    staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     order: Mapped[Order] = relationship(back_populates="events")
@@ -103,5 +107,7 @@ class OrderIssue(UUIDPk, Timestamps, Base):
     kind: Mapped[IssueKind] = mapped_column(str_enum(IssueKind))
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[IssueStatus] = mapped_column(str_enum(IssueStatus), default=IssueStatus.OPEN)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id", ondelete="SET NULL"))
 
     order: Mapped[Order] = relationship(back_populates="issues")

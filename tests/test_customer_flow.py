@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 import httpx
 from sqlalchemy import update
@@ -77,7 +78,8 @@ async def test_no_showtime_gives_no_session(client, seeded):
 
 async def test_ordering_closes_before_film_ends(client, seeded, clock):
     s = await start(client)
-    clock.advance(minutes=90)  # 15 min before the end; cutoff is 20 min
+    # 15 min before the film ends; the cutoff is 20 min.
+    clock.now = seeded.showtime.ends_at - timedelta(minutes=15)
     r = await client.get(f"{API}/session", headers=auth(s))
     assert r.json()["ordering"]["reason"] == "closed_for_showtime"
     r = await place(client, s, [{"product_id": str(seeded.products["water"].id), "quantity": 1}])
@@ -87,7 +89,7 @@ async def test_ordering_closes_before_film_ends(client, seeded, clock):
 
 async def test_session_expires_after_showtime(client, seeded, clock):
     s = await start(client)
-    clock.advance(minutes=105 + 16)
+    clock.now = seeded.showtime.ends_at + timedelta(minutes=16)  # grace period is 15 min
     r = await client.get(f"{API}/session", headers=auth(s))
     assert r.status_code == 401
     assert r.json()["error"]["code"] == "session_expired"

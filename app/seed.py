@@ -10,9 +10,18 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Auditorium, Category, Cinema, Product, ProductVariant, QrCode, Seat, Showtime
+from app.core.passwords import hash_password
+from app.models import Auditorium, Category, Cinema, Product, ProductVariant, QrCode, Seat, Showtime, StaffUser
 from app.models.enums import Allergen as A
-from app.models.enums import DeliveryMode
+from app.models.enums import DeliveryMode, StaffRole
+
+# Dev-only accounts. Never seed these into a real cinema.
+DEMO_STAFF_PASSWORD = "demo-password"
+DEMO_STAFF = {
+    StaffRole.KITCHEN: ("kitchen@demo.cinemabite.de", "Kim Kitchen"),
+    StaffRole.RUNNER: ("runner@demo.cinemabite.de", "Rafi Runner"),
+    StaffRole.MANAGER: ("manager@demo.cinemabite.de", "Mia Manager"),
+}
 
 ROWS = "ABC"
 SEATS_PER_ROW = 12
@@ -26,6 +35,7 @@ class SeedResult:
     screens: dict[int, Auditorium]
     showtime: Showtime
     products: dict[str, Product] = field(default_factory=dict)
+    staff: dict[StaffRole, StaffUser] = field(default_factory=dict)
 
 
 def qr_token(screen: int, seat_label: str) -> str:
@@ -110,5 +120,12 @@ async def seed_demo(db: AsyncSession, now: datetime) -> SeedResult:
     product("combo", combos, "Movie Combo", 990, FOOD_VAT,
             desc="Medium popcorn and a 0.5 l drink.", order=1)  # fmt: skip
 
+    password_hash = hash_password(DEMO_STAFF_PASSWORD)
+    staff = {
+        role: StaffUser(cinema=cinema, email=email, name=name, role=role, password_hash=password_hash)
+        for role, (email, name) in DEMO_STAFF.items()
+    }
+    db.add_all(staff.values())
+
     await db.commit()
-    return SeedResult(cinema=cinema, screens=screens, showtime=showtime, products=products)
+    return SeedResult(cinema=cinema, screens=screens, showtime=showtime, products=products, staff=staff)

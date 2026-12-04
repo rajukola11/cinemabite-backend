@@ -20,6 +20,7 @@ from app.schemas.orders import (
     OrderOut,
     StatusEventOut,
 )
+from app.services.events import broker, cinema_channel
 from app.services.pricing import included_vat_cents
 from app.services.sessions import SessionContext
 
@@ -210,4 +211,6 @@ async def create_issue(db: AsyncSession, order: Order, req: CreateIssueRequest) 
     db.add(issue)
     await db.commit()
     await db.refresh(issue)
+    # The staff board shows open issues on the order card.
+    broker.publish(cinema_channel(order.cinema_id), {"type": "order", "order_id": str(order.id)})
     return issue

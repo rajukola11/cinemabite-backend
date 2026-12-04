@@ -37,6 +37,29 @@ ruff check . && ruff format .
 | Live status | `GET /api/v1/orders/{id}/events?token=…` (SSE) | `?token=` |
 | Report issue | `POST /api/v1/orders/{id}/issues` | order token |
 
+## Staff flow
+
+| Step | Call |
+|---|---|
+| Sign in | `POST /api/v1/staff/auth/login` `{"email", "password"}` → `token` |
+| Board data | `GET /api/v1/staff/orders` (paid → delivering, plus last 3 h of done) |
+| Live board | `GET /api/v1/staff/orders/events` (SSE, `Authorization` header; read with fetch) |
+| Move an order | `POST /api/v1/staff/orders/{id}/status` `{"status", "expected_status", "cancel_reason"?}` |
+| Resolve an issue | `POST /api/v1/staff/issues/{id}/resolve` |
+| Sign out | `POST /api/v1/staff/auth/logout` |
+
+Roles: **kitchen** paid → preparing → ready (and cancel); **runner** ready → delivering → delivered;
+**manager** any staff step. Nobody on staff can mark an order paid; only payment does that.
+`expected_status` makes a double tap from two tablets fail with `409 status_conflict` instead of skipping a step.
+
+Create a real staff account (asks for the password):
+
+```bash
+python -m scripts.create_staff --cinema berlin-cinema --email anna@kino.de --name "Anna" --role kitchen
+```
+
+The seed adds `kitchen@`, `runner@` and `manager@demo.cinemabite.de` with password `demo-password` (dev only).
+
 Dev only (`ENV=dev|test`): `POST /api/v1/dev/orders/{id}/simulate-payment`,
 `POST /api/v1/dev/orders/{id}/status` `{"status": "preparing"}`.
 
@@ -73,6 +96,7 @@ tests/                 API tests against Postgres
 
 - **Payments:** a `dev` provider. Stripe goes in `app/services/payments.py`; the webhook marks orders paid.
 - **SSE broker is in-process.** Run one worker until it's moved to Redis pub/sub.
-- **No rate limiting yet** on `POST /sessions` and `POST /orders`. Add it before going public.
+- **Rate limiting:** only failed staff logins (10 per 15 min per email, in-process). `POST /sessions`
+  and `POST /orders` still need limits before going public.
 - **Combo VAT:** a product has one VAT rate. A combo mixing food (7 %) and a drink (19 %) needs a split.
 - **Menu text is single-language.** German/English translations are a later migration.

@@ -13,7 +13,7 @@ from app.core.clock import utcnow
 from app.core.config import settings
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
-from app.seed import qr_token, seed_demo
+from app.seed import DEMO_STAFF, DEMO_STAFF_PASSWORD, qr_token, seed_demo
 
 
 async def main() -> None:
@@ -34,6 +34,9 @@ async def main() -> None:
     print(f"  {qr_token(2, 'B12'):<14} Screen 2, seat B12 -> ordering open    {base}/s/{qr_token(2, 'B12')}")
     print(f"  {qr_token(2, 'C3'):<14} Screen 2, seat C3  -> aisle handover")
     print(f"  {qr_token(1, 'A1'):<14} Screen 1, seat A1  -> no showtime")
+    print(f"\nStaff board: {base}/staff  (password for all: {DEMO_STAFF_PASSWORD})")
+    for role, (email, _) in DEMO_STAFF.items():
+        print(f"  {role.value:<8} {email}")
     await engine.dispose()
 
 
