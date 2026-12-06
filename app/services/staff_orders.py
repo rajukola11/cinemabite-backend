@@ -61,8 +61,13 @@ def staff_order_out(order: Order, staff: StaffUser) -> StaffOrderOut:
 
 async def list_orders(db: AsyncSession, staff: StaffUser, now: datetime, include_recent: bool) -> list[Order]:
     """Active orders, oldest paid first, plus (optionally) recently finished ones.
-    Orders awaiting payment are hidden: nothing to prepare until it's paid."""
-    cond = Order.status.in_(ACTIVE_STATUSES)
+    Orders awaiting payment are hidden: nothing to prepare until it's paid.
+    A finished order with an open issue is always included, however old: someone
+    still has to deal with it."""
+    has_open_issue = (
+        select(OrderIssue.id).where(OrderIssue.order_id == Order.id, OrderIssue.status == IssueStatus.OPEN).exists()
+    )
+    cond = Order.status.in_(ACTIVE_STATUSES) | (Order.status.in_(FINISHED_STATUSES) & has_open_issue)
     if include_recent:
         cond = cond | (Order.status.in_(FINISHED_STATUSES) & (Order.updated_at >= now - RECENT_WINDOW))
     stmt = (

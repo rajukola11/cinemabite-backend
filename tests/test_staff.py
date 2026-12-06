@@ -264,3 +264,27 @@ async def test_board_channel_gets_payment_and_status_events(client, seeded: Seed
         oid = (await paid_order(client, seeded))["order"]["id"]
         event = queue.get_nowait()
     assert event == {"type": "order", "order_id": oid, "status": "paid"}
+
+
+async def test_delivered_order_with_open_issue_stays_on_board(client, seeded, clock):
+    created = await paid_order(client, seeded)
+    oid = created["order"]["id"]
+    manager = await login(client, StaffRole.MANAGER)
+    for to, expected in (("preparing", "paid"), ("ready", "preparing"), ("delivered", "ready")):
+        await move(client, manager, oid, to, expected)
+    await client.post(
+        f"{API}/orders/{oid}/issues",
+        json={"kind": "missing_item", "description": "Only one coke"},
+        headers={"X-Order-Token": created["access_token"]},
+    )
+    clock.advance(hours=5)  # long past the 3-hour "recent" window
+    manager = await login(client, StaffRole.MANAGER)
+    r = await client.get(f"{API}/staff/orders", params={"include_recent": "false"}, headers=manager)
+    orders = r.json()["orders"]
+    assert [o["id"] for o in orders] == [oid]
+    assert orders[0]["open_issues"][0]["description"] == "Only one coke"
+
+    # Once resolved, it drops off.
+    await client.post(f"{API}/staff/issues/{orders[0]['open_issues'][0]['id']}/resolve", headers=manager)
+    r = await client.get(f"{API}/staff/orders", params={"include_recent": "false"}, headers=manager)
+    assert r.json()["orders"] == []
