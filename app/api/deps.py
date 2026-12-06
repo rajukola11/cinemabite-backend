@@ -11,6 +11,7 @@ from app.core.errors import AppError
 from app.core.security import verify_order_access_token
 from app.db.session import get_db
 from app.models import Order, StaffSession, StaffUser
+from app.models.enums import StaffRole
 from app.services import sessions as session_service
 from app.services import staff_auth
 from app.services.orders import load_order
@@ -83,3 +84,12 @@ async def get_staff_context(
 
 
 CurrentStaff = Annotated[StaffContext, Depends(get_staff_context)]
+
+
+async def get_manager_context(ctx: Annotated[StaffContext, Depends(get_staff_context)]) -> StaffContext:
+    if ctx.staff.role is not StaffRole.MANAGER:
+        raise AppError(403, "manager_only", "Only managers can do this.")
+    return ctx
+
+
+CurrentManager = Annotated[StaffContext, Depends(get_manager_context)]

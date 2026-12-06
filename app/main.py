@@ -5,7 +5,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api.routes import dev, menu, orders, sessions, staff
+from app.api.routes import dev, manager, menu, orders, sessions, staff
 from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.db.session import SessionLocal, engine
@@ -39,6 +39,7 @@ def create_app() -> FastAPI:
     api.include_router(menu.router)
     api.include_router(orders.router)
     api.include_router(staff.router)
+    api.include_router(manager.router)
     if settings.dev_routes_enabled:
         api.include_router(dev.router)
     app.include_router(api)

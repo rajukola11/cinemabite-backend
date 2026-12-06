@@ -1,7 +1,11 @@
 # CinemaBite backend
 
-FastAPI + async SQLAlchemy 2 + PostgreSQL. This covers the customer ordering flow.
-Staff and manager endpoints come next.
+API for seat-side food ordering in cinemas. A guest scans the QR code on their seat and orders. The kitchen prepares
+the order and a runner brings it to the seat. The manager runs the menu, showtimes, screens and team.
+
+FastAPI · async SQLAlchemy 2 · PostgreSQL 16 · Alembic · Pydantic 2 · argon2 · segno (QR codes)
+
+The frontend lives in a separate repo, `cinemabite-frontend`.
 
 ## Run it locally
 
@@ -11,92 +15,169 @@ pip install -r requirements.txt
 cp .env.example .env
 
 docker compose up -d db          # Postgres 16 on :5432 (also creates cinemabite_test)
-alembic upgrade head
-python -m scripts.seed           # demo cinema + a showtime running right now
+alembic upgrade head             # create / update tables
+python -m scripts.seed           # demo cinema, menu, staff, and a screening running now
 uvicorn app.main:app --reload
 ```
 
-Open http://localhost:8000/docs.
+API docs: http://localhost:8000/docs
 
-The demo showtime lasts about 2 hours from when you seed. Run `python -m scripts.seed` again to get a fresh one.
+The seed **deletes all data** and creates the demo cinema again. Its screening runs for 12 hours from the moment you
+seed. When guests see "no screening right now", run the seed again.
+
+### Demo accounts and QR codes (dev only)
+
+| What | Value |
+|---|---|
+| Staff logins | `kitchen@demo.cinemabite.de`, `runner@…`, `manager@…`; password `demo-password` |
+| Seat with ordering open | `demo-s2-B12` → frontend link `http://localhost:5173/s/demo-s2-B12` |
+| Aisle-delivery seat | `demo-s2-C3` |
+| Screen without a screening | `demo-s1-A1` |
+
+### Tests and lint
 
 ```bash
-pytest          # needs the cinemabite_test database
+pytest                           # 72 tests; needs the cinemabite_test database
 ruff check . && ruff format .
 ```
 
-## Customer flow
+## Configuration (`.env`)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `ENV` | `dev` | `dev` / `test` / `prod`. `prod` turns off `/docs` and the `/dev` routes. |
+| `DATABASE_URL` | `postgresql+asyncpg://postgres:postgres@localhost:5432/cinemabite` | |
+| `SECRET_KEY` | `dev-insecure-change-me` | Derives order access tokens. Must be random and ≥ 32 characters in prod. Changing it breaks existing order links. |
+| `CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list |
+| `CUSTOMER_APP_URL` | `http://localhost:5173` | Used in QR code URLs and order status links |
+| `STAFF_SESSION_HOURS` | `14` | One shift |
+
+Generate a secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+
+## API overview
+
+All routes are under `/api/v1`. Full request and response schemas are in `/docs`.
+
+### Guests
 
 | Step | Call | Auth |
 |---|---|---|
-| Scan QR | `POST /api/v1/sessions` `{"qr_token": "demo-s2-B12"}` | none |
-| Re-check status | `GET /api/v1/session` | `Authorization: Bearer <session_token>` |
-| Menu | `GET /api/v1/cinemas/{cinema_id}/menu` | none |
-| Place order | `POST /api/v1/orders` | Bearer + `Idempotency-Key: <uuid>` |
-| Order status | `GET /api/v1/orders/{id}` | `X-Order-Token` header or `?token=` |
-| Live status | `GET /api/v1/orders/{id}/events?token=…` (SSE) | `?token=` |
-| Report issue | `POST /api/v1/orders/{id}/issues` | order token |
+| Scan QR | `POST /sessions` `{"qr_token"}` | none |
+| Re-check status | `GET /session` | `Authorization: Bearer <session_token>` |
+| Menu | `GET /cinemas/{cinema_id}/menu` | none |
+| Place order | `POST /orders` | Bearer + `Idempotency-Key: <uuid>` |
+| Order status | `GET /orders/{id}` | `X-Order-Token` header or `?token=` |
+| Live status | `GET /orders/{id}/events?token=…` (SSE) | `?token=` |
+| Report a problem | `POST /orders/{id}/issues` | order token |
 
-## Staff flow
+### Staff (kitchen, runner, manager)
 
 | Step | Call |
 |---|---|
-| Sign in | `POST /api/v1/staff/auth/login` `{"email", "password"}` → `token` |
-| Board data | `GET /api/v1/staff/orders` (paid → delivering, plus last 3 h of done) |
-| Live board | `GET /api/v1/staff/orders/events` (SSE, `Authorization` header; read with fetch) |
-| Move an order | `POST /api/v1/staff/orders/{id}/status` `{"status", "expected_status", "cancel_reason"?}` |
-| Resolve an issue | `POST /api/v1/staff/issues/{id}/resolve` |
-| Sign out | `POST /api/v1/staff/auth/logout` |
+| Sign in / out | `POST /staff/auth/login` `{"email", "password"}` → `token` · `POST /staff/auth/logout` |
+| Who am I | `GET /staff/me` |
+| Board data | `GET /staff/orders` (paid → delivering, done in the last 3 h, and done orders with open issues) |
+| Live board | `GET /staff/orders/events` (SSE with `Authorization` header; read with `fetch`) |
+| Move an order | `POST /staff/orders/{id}/status` `{"status", "expected_status", "cancel_reason"?}` |
+| Resolve a problem | `POST /staff/issues/{id}/resolve` |
 
-Roles: **kitchen** paid → preparing → ready (and cancel); **runner** ready → delivering → delivered;
-**manager** any staff step. Nobody on staff can mark an order paid; only payment does that.
-`expected_status` makes a double tap from two tablets fail with `409 status_conflict` instead of skipping a step.
+Who may do what:
 
-Create a real staff account (asks for the password):
+| Role | Allowed steps |
+|---|---|
+| kitchen | paid → preparing → ready, and cancel (with reason) |
+| runner | ready → delivering → delivered |
+| manager | every staff step, plus all `/manager` routes |
+
+No staff member can mark an order as paid; only the payment does that. `expected_status` makes a double tap from two
+tablets fail with `409 status_conflict` instead of skipping a step.
+
+### Manager only (`/manager`)
+
+| Area | Calls |
+|---|---|
+| Settings | `GET/PATCH /cinema`: kitchen open/closed (`ordering_enabled`), ordering window, name |
+| Menu | `GET /menu` · `POST /categories` · `PATCH/DELETE /categories/{id}` · `POST /products` · `PUT/DELETE /products/{id}` · `PATCH /products/{id}/availability` · `PATCH /variants/{id}/availability` |
+| Screens | `GET/POST /auditoriums` · `PATCH /auditoriums/{id}` (name, delivery mode, pause ordering) |
+| Seats & QR | `GET/POST /auditoriums/{id}/seats` · `PATCH /seats/{id}` · `GET /auditoriums/{id}/qr-codes` (SVG for printing) · `POST /seats/{id}/qr/rotate` |
+| Showtimes | `GET /showtimes?day=YYYY-MM-DD&days=N` · `POST /showtimes` (with `repeat_days`) · `PATCH/DELETE /showtimes/{id}` |
+| Team | `GET/POST /staff` · `PATCH /staff/{id}` (role, active) · `POST /staff/{id}/password` |
+
+### Dev only (`ENV=dev|test`)
+
+`POST /dev/orders/{id}/simulate-payment` and `POST /dev/orders/{id}/status` `{"status"}` stand in for Stripe and
+the staff board while testing.
+
+### Create a staff account from the command line
 
 ```bash
-python -m scripts.create_staff --cinema berlin-cinema --email anna@kino.de --name "Anna" --role kitchen
+python -m scripts.create_staff --cinema berlin-cinema --email anna@kino.de --name "Anna" --role manager
 ```
 
-The seed adds `kitchen@`, `runner@` and `manager@demo.cinemabite.de` with password `demo-password` (dev only).
+It asks for the password, so the password never lands in your shell history. Use this to create the first manager
+of a real cinema; everyone else can then be added in the Team page.
 
-Dev only (`ENV=dev|test`): `POST /api/v1/dev/orders/{id}/simulate-payment`,
-`POST /api/v1/dev/orders/{id}/status` `{"status": "preparing"}`.
+## Rules the frontend relies on
 
-### Rules the frontend can rely on
+- **Errors** always look like `{"error": {"code", "message", "details"?}}`. Switch on `code`, never on `message`.
+- **Money** is integer cents, gross (VAT included). The client never sends prices; the server computes them.
+- **Times** are ISO 8601 with a time zone. Showtime input without a time zone is rejected.
+- **Ordering closed:** `ordering.open: false` with `reason` set to `no_showtime`, `not_open_yet` (see `opens_at`),
+  `closed_for_showtime`, `ordering_disabled` (kitchen closed) or `ordering_paused` (this screen).
+  `POST /orders` then returns `409 ordering_closed` with the same reason.
+- **Idempotency:** one UUID per tap on Pay, reused for retries. A retry returns `200` with the same order.
+- **Live updates:** the guest stream sends `event: order` (full order) and closes when delivered or cancelled.
+  The staff stream sends `event: snapshot` first, then `event: order` per change.
 
-- **Errors** always look like `{"error": {"code", "message", "details"?}}`. Switch on `code`.
-- **Money** is integer cents, gross (VAT included). Format with `Intl.NumberFormat("de-DE", {style: "currency", currency})`.
-- **Prices are never sent by the client.** The server computes them from the database.
-- **Ordering closed** → `ordering.open: false` with `reason`: `no_showtime`, `not_open_yet`
-  (see `opens_at`), `closed_for_showtime`, `ordering_disabled`, `ordering_paused`.
-  `POST /orders` returns `409 ordering_closed` with the same reason.
-- **Idempotency:** create one UUID when the user taps Pay and reuse it for retries.
-  A retry returns `200` with the same order and token. A new UUID means a new order.
-- **Order link:** keep `access_token` (e.g. in localStorage) and `status_url`. The token is the only key to the order.
-- **SSE:** every message is `event: order` with the full order as JSON. First a snapshot, then one per change.
-  It closes after `delivered` or `cancelled`. Also refetch when the tab becomes visible again.
-
-## Layout
+## How it fits together
 
 ```
 app/
-  api/deps.py          auth dependencies (session bearer, order token, clock)
-  api/routes/          thin HTTP layer
-  services/            business rules: ordering window, pricing, orders, status transitions, SSE broker
-  models/              SQLAlchemy tables
-  schemas/             Pydantic request/response models
-  core/                settings, errors, tokens
-  seed.py              demo data
-alembic/               migrations
-tests/                 API tests against Postgres
+  api/deps.py            auth dependencies: guest session, order token, staff, manager, clock
+  api/routes/            thin HTTP layer: sessions, menu, orders, staff, manager, dev
+  services/              business rules
+    ordering_window.py     when a seat may order
+    orders.py              pricing, VAT, idempotent order creation, issues
+    order_status.py        the ONLY place an order's status changes (+ role rules)
+    staff_auth.py          login, sessions
+    staff_orders.py        board queries and staff actions
+    manage_*.py            manager features (menu, venue/QR, showtimes, staff)
+    events.py              in-process pub/sub for live updates
+    payments.py            payment boundary (dev provider now, Stripe next)
+  models/                SQLAlchemy tables
+  schemas/               Pydantic request/response models
+  core/                  settings, errors, tokens, passwords, rate limit
+  seed.py                demo data
+alembic/                 migrations
+scripts/                 seed.py, create_staff.py
+tests/                   API tests against a real Postgres
 ```
 
-## Known limits (deliberate for now)
+## Troubleshooting
 
-- **Payments:** a `dev` provider. Stripe goes in `app/services/payments.py`; the webhook marks orders paid.
-- **SSE broker is in-process.** Run one worker until it's moved to Redis pub/sub.
-- **Rate limiting:** only failed staff logins (10 per 15 min per email, in-process). `POST /sessions`
-  and `POST /orders` still need limits before going public.
-- **Combo VAT:** a product has one VAT rate. A combo mixing food (7 %) and a drink (19 %) needs a split.
-- **Menu text is single-language.** German/English translations are a later migration.
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `password authentication failed` | Another Postgres (e.g. installed on Ubuntu) holds port 5432 | `sudo ss -ltnp \| grep 5432`; stop and disable it, or map Docker to 5433 |
+| `Connection refused` | Database container not running | `docker compose up -d db` |
+| `relation "…" does not exist` | Migrations not applied | `alembic upgrade head` |
+| Seed says "another connection is holding them" | uvicorn or a DB tool has open transactions | Stop uvicorn / close DBeaver, run the seed again |
+| Guests see "no screening right now" | Demo screening ended | `python -m scripts.seed` |
+
+To see what is blocking the database:
+
+```bash
+docker compose exec db psql -U postgres -d cinemabite -c \
+  "select pid, state, wait_event_type, now()-xact_start as tx_age, left(query,60)
+   from pg_stat_activity where datname='cinemabite';"
+```
+
+## Known limits
+
+- **Payments:** a `dev` provider only. Stripe, plus automatic refunds on cancel, is next.
+- **Live updates and the login limiter run in-process.** Use one worker until they move to Redis.
+- **Rate limiting:** only failed staff logins (10 per 15 min per email). `POST /sessions` and `POST /orders` need
+  limits before going public.
+- **Combo VAT:** a product has one VAT rate, so a combo of food (7 %) and a drink (19 %) isn't split.
+- **Menu text is in one language.** Translations are a later migration.
+- **Showtimes are entered by hand.** There's no import from ticketing systems yet.
+- **Sold-out switches are manager-only.** Kitchen access is planned.
