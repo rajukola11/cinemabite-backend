@@ -37,7 +37,7 @@ seed. When guests see "no screening right now", run the seed again.
 ### Tests and lint
 
 ```bash
-pytest                           # 72 tests; needs the cinemabite_test database
+pytest                           # 86 tests; needs the cinemabite_test database
 ruff check . && ruff format .
 ```
 
@@ -51,6 +51,8 @@ ruff check . && ruff format .
 | `CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list |
 | `CUSTOMER_APP_URL` | `http://localhost:5173` | Used in QR code URLs and order status links |
 | `STAFF_SESSION_HOURS` | `14` | One shift |
+| `PAYMENT_PROVIDER` | `dev` | `dev` (simulate button, no money) or `stripe`. Must be `stripe` in prod. |
+| `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET` | empty | Required when `PAYMENT_PROVIDER=stripe` |
 
 Generate a secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
 
@@ -66,6 +68,7 @@ All routes are under `/api/v1`. Full request and response schemas are in `/docs`
 | Re-check status | `GET /session` | `Authorization: Bearer <session_token>` |
 | Menu | `GET /cinemas/{cinema_id}/menu` | none |
 | Place order | `POST /orders` | Bearer + `Idempotency-Key: <uuid>` |
+| Payment details | `POST /orders/{id}/payment` → Stripe `client_secret` + `publishable_key` | order token |
 | Order status | `GET /orders/{id}` | `X-Order-Token` header or `?token=` |
 | Live status | `GET /orders/{id}/events?token=…` (SSE) | `?token=` |
 | Report a problem | `POST /orders/{id}/issues` | order token |
@@ -103,6 +106,12 @@ tablets fail with `409 status_conflict` instead of skipping a step.
 | Showtimes | `GET /showtimes?day=YYYY-MM-DD&days=N` · `POST /showtimes` (with `repeat_days`) · `PATCH/DELETE /showtimes/{id}` |
 | Team | `GET/POST /staff` · `PATCH /staff/{id}` (role, active) · `POST /staff/{id}/password` |
 
+### Stripe webhook
+
+`POST /payments/stripe/webhook` is called by Stripe, never by the app. It checks the `Stripe-Signature` header and
+handles `payment_intent.succeeded` (order → paid, only for the exact amount and currency),
+`payment_intent.payment_failed`, and `refund.created/updated/failed`.
+
 ### Dev only (`ENV=dev|test`)
 
 `POST /dev/orders/{id}/simulate-payment` and `POST /dev/orders/{id}/status` `{"status"}` stand in for Stripe and
@@ -116,6 +125,52 @@ python -m scripts.create_staff --cinema berlin-cinema --email anna@kino.de --nam
 
 It asks for the password, so the password never lands in your shell history. Use this to create the first manager
 of a real cinema; everyone else can then be added in the Team page.
+
+## Payments with Stripe
+
+How it works: each order gets one Stripe PaymentIntent for its server-computed total. The guest pays on `/o/{id}/pay`
+with Stripe's Payment Element. **Only the signed webhook marks an order paid; the browser is never trusted.**
+Cancelling a paid order on the staff board refunds it automatically. If the refund fails, the card says so and staff
+refund it in the Stripe dashboard.
+
+### Try it locally (test mode, no real money)
+
+1. Create a free Stripe account. Stay in **test mode**, then copy both keys from
+   [Developers → API keys](https://dashboard.stripe.com/test/apikeys).
+2. Install the [Stripe CLI](https://docs.stripe.com/stripe-cli) and run `stripe login`.
+3. Forward webhooks to your machine. Keep this running in its own terminal:
+   ```bash
+   stripe listen --forward-to localhost:8000/api/v1/payments/stripe/webhook
+   ```
+   It prints a signing secret `whsec_…`.
+4. In `.env`:
+   ```env
+   PAYMENT_PROVIDER=stripe
+   STRIPE_SECRET_KEY=sk_test_…
+   STRIPE_PUBLISHABLE_KEY=pk_test_…
+   STRIPE_WEBHOOK_SECRET=whsec_…      # from step 3
+   ```
+5. Restart uvicorn and place an order. Pay with these test cards (any future date, any CVC):
+
+   | Card | Result |
+   |---|---|
+   | `4242 4242 4242 4242` | Paid immediately |
+   | `4000 0027 6000 3184` | Asks for 3-D Secure, then paid |
+   | `4000 0000 0000 0002` | Declined: guest sees the error and can try again |
+
+6. Watch the `stripe listen` terminal: `payment_intent.succeeded` arrives, and the order appears on the staff board.
+7. Cancel it on the board. A refund appears under Payments in the Stripe dashboard, and the guest page says
+   "refunded".
+
+Which payment methods appear (card, Google Pay, Apple Pay, Klarna, …) is set in the Stripe dashboard under
+**Settings → Payment methods**. Apple Pay additionally needs HTTPS on a real domain that is registered in Stripe.
+
+### Going live
+
+Use live keys (`sk_live_` / `pk_live_`). In the dashboard, add a webhook endpoint pointing to
+`https://<your-api>/api/v1/payments/stripe/webhook` with the events `payment_intent.succeeded`,
+`payment_intent.payment_failed`, `refund.created`, `refund.updated` and `refund.failed`, and put its signing secret in
+`STRIPE_WEBHOOK_SECRET`.
 
 ## Rules the frontend relies on
 
@@ -143,7 +198,7 @@ app/
     staff_orders.py        board queries and staff actions
     manage_*.py            manager features (menu, venue/QR, showtimes, staff)
     events.py              in-process pub/sub for live updates
-    payments.py            payment boundary (dev provider now, Stripe next)
+    payments.py            dev/Stripe payments, webhook handling, refunds
   models/                SQLAlchemy tables
   schemas/               Pydantic request/response models
   core/                  settings, errors, tokens, passwords, rate limit
@@ -173,7 +228,9 @@ docker compose exec db psql -U postgres -d cinemabite -c \
 
 ## Known limits
 
-- **Payments:** a `dev` provider only. Stripe, plus automatic refunds on cancel, is next.
+- **Unpaid orders stay `pending_payment` forever** if the guest never pays. They're hidden from staff, and cleanup
+  is still to do.
+- **Partial refunds aren't supported:** cancelling refunds the whole order.
 - **Live updates and the login limiter run in-process.** Use one worker until they move to Redis.
 - **Rate limiting:** only failed staff logins (10 per 15 min per email). `POST /sessions` and `POST /orders` need
   limits before going public.

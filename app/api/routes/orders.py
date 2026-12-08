@@ -12,7 +12,14 @@ from app.core.security import order_access_token
 from app.db.session import SessionLocal
 from app.models.enums import TERMINAL_STATUSES
 from app.schemas.common import error_responses
-from app.schemas.orders import CreateIssueRequest, CreateOrderRequest, CreateOrderResponse, IssueOut, OrderOut
+from app.schemas.orders import (
+    CreateIssueRequest,
+    CreateOrderRequest,
+    CreateOrderResponse,
+    IssueOut,
+    OrderOut,
+    PaymentOut,
+)
 from app.services import orders as order_service
 from app.services import payments
 from app.services.events import broker
@@ -59,6 +66,14 @@ async def create_order(
     )
 
 
+@router.post("/orders/{order_id}/payment", response_model=PaymentOut, responses=error_responses(404, 502))
+async def get_payment(order: AuthorizedOrder, db: DbSession) -> PaymentOut:
+    """What the pay page needs: Stripe's client secret and publishable key. Safe to call
+    again (reload, back button): it returns the same PaymentIntent. `client_secret` is
+    null once the order is paid or cancelled."""
+    return await payments.ensure_payment(db, order)
+
+
 @router.get("/orders/{order_id}", response_model=OrderOut, responses=error_responses(404))
 async def get_order(order: AuthorizedOrder) -> OrderOut:
     return order_service.order_out(order)
@@ -69,7 +84,7 @@ async def get_order(order: AuthorizedOrder) -> OrderOut:
     response_class=StreamingResponse,
     responses={200: {"content": {"text/event-stream": {}}}} | error_responses(404),
 )
-async def order_events(order: AuthorizedOrder, request: Request) -> StreamingResponse:
+async def order_events(order: AuthorizedOrder, request: Request, db: DbSession) -> StreamingResponse:
     """Server-sent events. Use `new EventSource(url + "?token=...")`.
 
     Every message is `event: order` with the full order JSON as `data`: first a
@@ -78,6 +93,10 @@ async def order_events(order: AuthorizedOrder, request: Request) -> StreamingRes
     GET /orders/{id} when the tab returns to the foreground.
     """
     order_id = order.id
+    # Release the request's DB connection now. The stream can stay open for an hour;
+    # holding the transaction that long blocks schema changes and TRUNCATE, and with
+    # enough open pages it would use up the connection pool.
+    await db.close()
 
     async def stream() -> AsyncIterator[str]:
         # Subscribe before reading the snapshot, so no change can slip in between.

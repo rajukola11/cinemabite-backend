@@ -70,6 +70,8 @@ class StaffOrderOut(OutputModel):
     # When the order entered its current status (for "waiting 6 min" timers).
     status_changed_at: datetime
     cancel_reason: str | None
+    # For cancelled paid orders: "pending", "succeeded" or "failed" (refund it by hand in Stripe).
+    refund_status: str | None
     open_issues: list[StaffIssueOut]
     # Status changes this staff member may make next. The board shows buttons for these.
     allowed_next: list[OrderStatus]

@@ -57,12 +57,20 @@ class OrderOut(OutputModel):
     created_at: datetime
     paid_at: datetime | None
     history: list[StatusEventOut]
+    # "dev" or "stripe". With "stripe", an unpaid order is paid on /o/{id}/pay.
+    payment_provider: str | None
+    # Set when a paid order was cancelled: "pending", "succeeded" or "failed".
+    refund_status: str | None
 
 
 class PaymentOut(OutputModel):
     provider: str
     # Stripe: the PaymentIntent client secret for the Payment Element. Null for the dev provider.
     client_secret: str | None
+    # Stripe: the publishable key to load Stripe.js with. Null for the dev provider.
+    publishable_key: str | None = None
+    amount_cents: int
+    currency: str
 
 
 class CreateOrderResponse(OutputModel):

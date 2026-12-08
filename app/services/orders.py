@@ -63,6 +63,8 @@ def order_out(order: Order) -> OrderOut:
         created_at=order.created_at,
         paid_at=order.paid_at,
         history=[StatusEventOut.model_validate(e) for e in order.events],
+        payment_provider=order.payment_provider,
+        refund_status=order.refund_status,
     )
 
 

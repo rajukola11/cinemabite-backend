@@ -7,6 +7,7 @@ pydantic>=2.9,<3
 pydantic-settings>=2.6
 argon2-cffi>=23.1
 segno>=1.6
+stripe>=12
 
 # dev
 pytest>=8.3

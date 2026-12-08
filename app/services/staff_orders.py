@@ -9,7 +9,7 @@ from app.core.errors import AppError
 from app.models import Order, OrderIssue, Seat, StaffUser
 from app.models.enums import IssueStatus, OrderStatus
 from app.schemas.staff import StaffIssueOut, StaffOrderItemOut, StaffOrderOut
-from app.services import order_status
+from app.services import order_status, payments
 from app.services.events import broker, cinema_channel
 
 # What the board shows: everything paid and not finished.
@@ -54,6 +54,7 @@ def staff_order_out(order: Order, staff: StaffUser) -> StaffOrderOut:
         paid_at=order.paid_at,
         status_changed_at=status_changed_at,
         cancel_reason=order.cancel_reason,
+        refund_status=order.refund_status,
         open_issues=[StaffIssueOut.model_validate(i) for i in order.issues if i.status == IssueStatus.OPEN],
         allowed_next=order_status.allowed_next_for(staff.role, order.status),
     )
@@ -121,6 +122,9 @@ async def change_status(
     if target is OrderStatus.CANCELLED and not (cancel_reason or "").strip():
         raise AppError(422, "cancel_reason_required", "Please give a reason for cancelling.")
     await order_status.change_status(db, order, target, now, staff_id=staff.id, cancel_reason=cancel_reason)
+    if target is OrderStatus.CANCELLED:
+        # Paid orders get their money back automatically. A failed refund is shown on the card.
+        await payments.refund_if_paid(db, order, now)
     return await get_order(db, staff, order_id)
 
 
