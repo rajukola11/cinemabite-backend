@@ -58,6 +58,11 @@ class Order(UUIDPk, Timestamps, Base):
     payment_reference: Mapped[str | None] = mapped_column(String(255), unique=True)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # Set when a paid order is cancelled. "pending" / "succeeded" / "failed" (Stripe's refund states).
+    refund_status: Mapped[str | None] = mapped_column(String(20))
+    refund_reference: Mapped[str | None] = mapped_column(String(255), unique=True)
+    refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     cinema: Mapped[Cinema] = relationship()
     seat: Mapped[Seat] = relationship()
     showtime: Mapped[Showtime] = relationship()
