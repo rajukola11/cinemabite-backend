@@ -5,60 +5,16 @@
 import json
 import time
 import uuid
-from types import SimpleNamespace
 
 import pytest
 import stripe
 
-from app.core.config import Settings, settings
+from app.core.config import Settings
 from app.models.enums import StaffRole
 from app.seed import DEMO_STAFF, DEMO_STAFF_PASSWORD, SeedResult, qr_token
-from app.services import payments
+from tests.conftest import WHSEC, FakeStripe
 
 API = "/api/v1"
-WHSEC = "whsec_test_secret"
-
-
-class FakeStripe:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict, dict | None]] = []
-        self.fail_create = False
-        self.fail_refund = False
-        self.refund_status = "succeeded"
-        outer = self
-
-        class Intents:
-            async def create_async(self, params, options=None):
-                outer.calls.append(("pi.create", params, options))
-                if outer.fail_create:
-                    raise stripe.APIConnectionError("network down")
-                return SimpleNamespace(id="pi_123", client_secret="pi_123_secret_abc")
-
-            async def retrieve_async(self, intent_id, options=None):
-                outer.calls.append(("pi.retrieve", {"id": intent_id}, options))
-                return SimpleNamespace(id=intent_id, client_secret=f"{intent_id}_secret_abc")
-
-        class Refunds:
-            async def create_async(self, params, options=None):
-                outer.calls.append(("refund.create", params, options))
-                if outer.fail_refund:
-                    raise stripe.InvalidRequestError("charge already refunded", param=None)
-                return SimpleNamespace(id="re_1", status=outer.refund_status)
-
-        self.v1 = SimpleNamespace(payment_intents=Intents(), refunds=Refunds())
-
-    def names(self) -> list[str]:
-        return [c[0] for c in self.calls]
-
-
-@pytest.fixture
-def fake_stripe(monkeypatch) -> FakeStripe:
-    fake = FakeStripe()
-    monkeypatch.setattr(payments, "stripe_client", lambda: fake)
-    monkeypatch.setattr(settings, "payment_provider", "stripe")
-    monkeypatch.setattr(settings, "stripe_publishable_key", "pk_test_abc")
-    monkeypatch.setattr(settings, "stripe_webhook_secret", WHSEC)
-    return fake
 
 
 def signed(event: dict, secret: str = WHSEC) -> tuple[bytes, str]:
@@ -290,4 +246,4 @@ def test_stripe_config_requires_keys():
     with pytest.raises(ValueError, match="STRIPE_SECRET_KEY"):
         Settings(_env_file=None, payment_provider="stripe")
     with pytest.raises(ValueError, match="PAYMENT_PROVIDER must be 'stripe' in prod"):
-        Settings(_env_file=None, env="prod", secret_key="x" * 40, payment_provider="dev")
+        Settings(_env_file=None, env="prod", secret_key="x" * 40, redis_url="redis://r", payment_provider="dev")

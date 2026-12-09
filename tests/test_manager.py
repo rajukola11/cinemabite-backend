@@ -2,20 +2,12 @@ import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import pytest
-
-from app.core.ratelimit import login_limiter
 from app.models.enums import StaffRole
 from app.seed import DEMO_STAFF, DEMO_STAFF_PASSWORD, SeedResult, qr_token
 
 API = "/api/v1"
 M = f"{API}/manager"
 BERLIN = ZoneInfo("Europe/Berlin")
-
-
-@pytest.fixture(autouse=True)
-def _reset_limiter():
-    login_limiter._failures.clear()
 
 
 async def login(client, role=StaffRole.MANAGER, email=None, password=DEMO_STAFF_PASSWORD):

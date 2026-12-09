@@ -1,0 +1,89 @@
+# CinemaBite on one server. Expects both repos side by side:
+#   ~/cinemabite/cinemabite-backend   (this file: deploy/docker-compose.prod.yml)
+#   ~/cinemabite/cinemabite-frontend
+#
+# Run from cinemabite-backend/deploy:
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+#
+# Only Caddy (web) is reachable from the internet. API, Postgres and Redis stay on the
+# internal Docker network.
+
+name: cinemabite
+
+x-api-env: &api-env
+  ENV: prod
+  DATABASE_URL: postgresql+asyncpg://cinemabite:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/cinemabite
+  REDIS_URL: redis://redis:6379/0
+  CUSTOMER_APP_URL: https://${DOMAIN:?set DOMAIN}
+  CORS_ORIGINS: '["https://${DOMAIN}"]'
+  SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+  PAYMENT_PROVIDER: stripe
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY}
+  STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:?set STRIPE_PUBLISHABLE_KEY}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET}
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cinemabite
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: cinemabite
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cinemabite -d cinemabite"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Only pub/sub and rate-limit counters live here: nothing to persist.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  # Applies database migrations, then exits. The API starts only after it succeeded.
+  migrate:
+    build: ..
+    command: ["alembic", "upgrade", "head"]
+    environment: *api-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: ..
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    build: ../../cinemabite-frontend
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - caddy_data:/data # HTTPS certificates: keep this volume
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

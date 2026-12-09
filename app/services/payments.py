@@ -124,6 +124,12 @@ async def handle_stripe_webhook(db: AsyncSession, payload: bytes, signature: str
         if order.status in (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_FAILED):
             await order_status.change_status(db, order, OrderStatus.PAID, now)
             return "paid"
+        if order.status is OrderStatus.CANCELLED and order.paid_at is None:
+            # Money arrived after the order was cancelled (e.g. unpaid timeout): give it back.
+            order.paid_at = now
+            await db.commit()
+            await refund_if_paid(db, order, now)
+            return "refunded_late_payment"
         return "ignored:already_handled"
 
     if kind in ("refund.created", "refund.updated", "refund.failed"):
@@ -136,7 +142,7 @@ async def handle_stripe_webhook(db: AsyncSession, payload: bytes, signature: str
             if status == "succeeded":
                 order.refunded_at = now
             await db.commit()
-            order_status.publish_order_changed(order)
+            await order_status.publish_order_changed(order)
         return f"refund:{status}"
 
     return f"ignored:{kind}"
@@ -167,7 +173,7 @@ async def refund_if_paid(db: AsyncSession, order: Order, now: datetime) -> None:
         order.refund_status = "succeeded"
         order.refunded_at = now
         await db.commit()
-        order_status.publish_order_changed(order)
+        await order_status.publish_order_changed(order)
         return
 
     try:
@@ -183,4 +189,4 @@ async def refund_if_paid(db: AsyncSession, order: Order, now: datetime) -> None:
         log.error("Refund for order %s failed: %s", order.id, exc)
         order.refund_status = "failed"
     await db.commit()
-    order_status.publish_order_changed(order)
+    await order_status.publish_order_changed(order)

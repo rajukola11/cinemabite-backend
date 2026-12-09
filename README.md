@@ -11,7 +11,7 @@ The frontend lives in a separate repo, `cinemabite-frontend`.
 
 ```bash
 python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt     # app + test tools
 cp .env.example .env
 
 docker compose up -d db          # Postgres 16 on :5432 (also creates cinemabite_test)
@@ -37,7 +37,7 @@ seed. When guests see "no screening right now", run the seed again.
 ### Tests and lint
 
 ```bash
-pytest                           # 86 tests; needs the cinemabite_test database
+pytest                           # 100 tests; needs the cinemabite_test database (and uses Redis if running)
 ruff check . && ruff format .
 ```
 
@@ -51,6 +51,9 @@ ruff check . && ruff format .
 | `CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list |
 | `CUSTOMER_APP_URL` | `http://localhost:5173` | Used in QR code URLs and order status links |
 | `STAFF_SESSION_HOURS` | `14` | One shift |
+| `REDIS_URL` | empty | e.g. `redis://localhost:6379/0`. Shares live updates and rate limits between workers. Required in prod. |
+| `RATE_LIMITS_ENABLED` | `true` | |
+| `UNPAID_ORDER_TTL_MINUTES` | `30` | Unpaid orders (and their Stripe payment) are cancelled after this |
 | `PAYMENT_PROVIDER` | `dev` | `dev` (simulate button, no money) or `stripe`. Must be `stripe` in prod. |
 | `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` / `STRIPE_WEBHOOK_SECRET` | empty | Required when `PAYMENT_PROVIDER=stripe` |
 
@@ -197,14 +200,17 @@ app/
     staff_auth.py          login, sessions
     staff_orders.py        board queries and staff actions
     manage_*.py            manager features (menu, venue/QR, showtimes, staff)
-    events.py              in-process pub/sub for live updates
+    events.py              live updates: in-process, or Redis pub/sub across workers
+    cleanup.py             cancels unpaid orders (background, one worker at a time)
     payments.py            dev/Stripe payments, webhook handling, refunds
   models/                SQLAlchemy tables
   schemas/               Pydantic request/response models
-  core/                  settings, errors, tokens, passwords, rate limit
+  core/                  settings, errors, tokens, passwords, rate limits
   seed.py                demo data
 alembic/                 migrations
-scripts/                 seed.py, create_staff.py
+scripts/                 seed.py (dev only), create_cinema.py, create_staff.py
+deploy/                  production compose, .env.prod.example, backup.sh
+Dockerfile               production image (non-root, 2 workers, health check)
 tests/                   API tests against a real Postgres
 ```
 
@@ -226,6 +232,18 @@ docker compose exec db psql -U postgres -d cinemabite -c \
    from pg_stat_activity where datname='cinemabite';"
 ```
 
+## Production
+
+See **[DEPLOY.md](DEPLOY.md)**: one server, Docker Compose, Caddy with automatic HTTPS, Redis, nightly backups.
+To start a real cinema, use `scripts/create_cinema.py` and then `scripts/create_staff.py`.
+
+Built in for production:
+- **Rate limits** (429 `rate_limited` with `retry_after`): QR scans 60/min per address, orders 10/min per guest
+  session, problem reports 5/min per order, staff logins 30 per 15 min per address and 10 failures per email.
+- **Unpaid orders** are cancelled after 30 minutes by a background job (one worker at a time, through a Postgres
+  advisory lock). The Stripe payment is cancelled first, and money that still arrives is refunded automatically.
+- **Health check:** `GET /health` returns 503 if the database or Redis is down.
+
 ## Known limits
 
 - **Unpaid orders stay `pending_payment` forever** if the guest never pays. They're hidden from staff, and cleanup
@@ -237,4 +255,4 @@ docker compose exec db psql -U postgres -d cinemabite -c \
 - **Combo VAT:** a product has one VAT rate, so a combo of food (7 %) and a drink (19 %) isn't split.
 - **Menu text is in one language.** Translations are a later migration.
 - **Showtimes are entered by hand.** There's no import from ticketing systems yet.
-- **Sold-out switches are manager-only.** Kitchen access is planned.
+- **Sold-out switches are manager-only.** Kitchen access is planned.[text](../../Downloads/cinemabite-golive/cinemabite-backend/requirements-dev.txt)

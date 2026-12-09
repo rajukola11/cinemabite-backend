@@ -1,10 +1,8 @@
 import uuid
 
 import httpx
-import pytest
 
 from app.core.passwords import hash_password
-from app.core.ratelimit import login_limiter
 from app.db.session import SessionLocal
 from app.models import Cinema, StaffUser
 from app.models.enums import StaffRole
@@ -12,11 +10,6 @@ from app.seed import DEMO_STAFF, DEMO_STAFF_PASSWORD, SeedResult, qr_token
 from app.services.events import broker, cinema_channel
 
 API = "/api/v1"
-
-
-@pytest.fixture(autouse=True)
-def _reset_limiter():
-    login_limiter._failures.clear()
 
 
 async def login(client: httpx.AsyncClient, role: StaffRole) -> dict[str, str]:

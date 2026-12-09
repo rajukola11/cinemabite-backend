@@ -10,7 +10,7 @@ from app.core.errors import AppError
 from app.models import Order, OrderStatusEvent
 from app.models.enums import OrderStatus as S
 from app.models.enums import StaffRole
-from app.services.events import broker, cinema_channel
+from app.services.events import broker, cinema_channel, order_channel
 
 ALLOWED_TRANSITIONS: dict[S, frozenset[S]] = {
     S.PENDING_PAYMENT: frozenset({S.PAID, S.PAYMENT_FAILED, S.CANCELLED}),
@@ -83,11 +83,11 @@ async def change_status(
     await db.commit()
 
     # Publish only after commit, so listeners never see a status that was rolled back.
-    publish_order_changed(order)
+    await publish_order_changed(order)
     return order
 
 
-def publish_order_changed(order: Order) -> None:
+async def publish_order_changed(order: Order) -> None:
     event = {"type": "order", "order_id": str(order.id), "status": order.status.value}
-    broker.publish(order.id, event)
-    broker.publish(cinema_channel(order.cinema_id), event)
+    await broker.publish(order_channel(order.id), event)
+    await broker.publish(cinema_channel(order.cinema_id), event)

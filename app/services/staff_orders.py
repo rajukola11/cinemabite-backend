@@ -138,5 +138,5 @@ async def resolve_issue(db: AsyncSession, staff: StaffUser, issue_id: uuid.UUID,
         issue.resolved_at = now
         issue.resolved_by_id = staff.id
         await db.commit()
-        broker.publish(cinema_channel(staff.cinema_id), {"type": "order", "order_id": str(issue.order_id)})
+        await broker.publish(cinema_channel(staff.cinema_id), {"type": "order", "order_id": str(issue.order_id)})
     return await get_order(db, staff, issue.order_id)

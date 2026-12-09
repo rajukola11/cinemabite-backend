@@ -10,7 +10,7 @@ from app.api.deps import CurrentStaff, DbSession, Now
 from app.core.clock import utcnow
 from app.core.config import settings
 from app.core.errors import AppError
-from app.core.ratelimit import login_limiter
+from app.core.ratelimit import client_ip, limit, login_blocked, login_failed, login_succeeded
 from app.db.session import SessionLocal
 from app.models import StaffUser
 from app.schemas.common import error_responses
@@ -43,16 +43,18 @@ def _staff_out(staff: StaffUser) -> StaffOut:
 
 
 @router.post("/auth/login", response_model=LoginResponse, responses=error_responses(401, 429))
-async def login(body: LoginRequest, db: DbSession, now: Now) -> LoginResponse:
+async def login(body: LoginRequest, request: Request, db: DbSession, now: Now) -> LoginResponse:
+    # Per address (password spraying across many emails) and per email (guessing one password).
+    await limit(f"login-ip:{client_ip(request)}", max_hits=30, window=15 * 60)
     key = staff_auth.normalize_email(body.email)
-    if login_limiter.blocked(key):
+    if await login_blocked(key):
         raise AppError(429, "too_many_attempts", "Too many failed sign-ins. Please wait 15 minutes.")
     try:
         user, session, token = await staff_auth.login(db, body.email, body.password, now)
     except AppError:
-        login_limiter.fail(key)
+        await login_failed(key)
         raise
-    login_limiter.reset(key)
+    await login_succeeded(key)
     return LoginResponse(token=token, expires_at=session.expires_at, staff=_staff_out(user))
 
 
@@ -105,7 +107,7 @@ async def resolve_issue(issue_id: uuid.UUID, ctx: CurrentStaff, db: DbSession, n
     response_class=StreamingResponse,
     responses={200: {"content": {"text/event-stream": {}}}} | error_responses(401),
 )
-async def order_events(ctx: CurrentStaff, request: Request, now: Now) -> StreamingResponse:
+async def order_events(ctx: CurrentStaff, request: Request, now: Now, db: DbSession) -> StreamingResponse:
     """Live feed for the board. Authenticated with the Authorization header, so read it
     with fetch() rather than EventSource (which can't send headers).
 
@@ -116,6 +118,8 @@ async def order_events(ctx: CurrentStaff, request: Request, now: Now) -> Streami
     """
     staff_id, cinema_id = ctx.staff.id, ctx.staff.cinema_id
     expires_at = ctx.session.expires_at
+    # Release the request's DB connection before streaming (see orders.order_events).
+    await db.close()
 
     async def stream() -> AsyncIterator[str]:
         async with broker.subscribe(cinema_channel(cinema_id)) as queue:

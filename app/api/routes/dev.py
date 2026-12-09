@@ -27,6 +27,9 @@ async def _load(db: DbSession, order_id: uuid.UUID):
 async def simulate_payment(order_id: uuid.UUID, db: DbSession, now: Now) -> OrderOut:
     """Pretend the payment provider's webhook confirmed payment."""
     order = await _load(db, order_id)
+    if order.payment_provider == "stripe":
+        # A Stripe order marked paid without money would be a lie. Use a test card instead.
+        raise AppError(409, "use_stripe", "This order uses Stripe. Pay with a test card (4242 4242 4242 4242).")
     await order_status.change_status(db, order, OrderStatus.PAID, now)
     return order_service.order_out(await _load(db, order_id))
 

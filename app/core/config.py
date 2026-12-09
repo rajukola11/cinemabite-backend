@@ -21,6 +21,12 @@ class Settings(BaseSettings):
 
     # How long an ordering session stays valid after the showtime ends.
     session_grace_minutes: int = 15
+    # Redis for live updates across workers and for rate limits. Unset = in-process (one worker only).
+    redis_url: str | None = None
+    rate_limits_enabled: bool = True
+    # Unpaid orders are cancelled after this long (and their Stripe payment is cancelled).
+    unpaid_order_ttl_minutes: int = 30
+
     # Staff login lifetime (one shift).
     staff_session_hours: int = 14
     # Payments: "dev" (simulate button, no money moves) or "stripe".
@@ -36,6 +42,8 @@ class Settings(BaseSettings):
     def _check_prod_secrets(self) -> "Settings":
         if self.env == "prod" and (self.secret_key.startswith("dev-") or len(self.secret_key) < 32):
             raise ValueError("SECRET_KEY must be set to a random value of at least 32 characters in prod")
+        if self.env == "prod" and not self.redis_url:
+            raise ValueError("REDIS_URL must be set in prod (live updates and rate limits across workers)")
         if self.env == "prod" and self.payment_provider != "stripe":
             raise ValueError("PAYMENT_PROVIDER must be 'stripe' in prod")
         if self.payment_provider == "stripe":

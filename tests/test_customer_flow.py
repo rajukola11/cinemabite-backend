@@ -39,7 +39,7 @@ def variant_id(p, name: str) -> str:
 
 async def test_health(client, seeded):
     r = await client.get("/health")
-    assert r.json() == {"status": "ok"}
+    assert r.json() == {"status": "ok", "database": "ok"}
 
 
 async def test_invalid_qr(client, seeded):
@@ -290,16 +290,16 @@ async def test_status_lifecycle(client, seeded):
 
 
 async def test_status_change_is_published(client, seeded):
-    from app.services.events import broker
+    from app.services.events import broker, order_channel
 
     s = await start(client)
     created = (await place(client, s, [{"product_id": str(seeded.products["water"].id), "quantity": 1}])).json()
     oid = uuid.UUID(created["order"]["id"])
-    async with broker.subscribe(oid) as queue:
+    async with broker.subscribe(order_channel(oid)) as queue:
         await client.post(f"{API}/dev/orders/{oid}/simulate-payment")
         event = queue.get_nowait()
     assert event["status"] == "paid"
-    assert broker.subscriber_count(oid) == 0
+    assert broker.subscriber_count(order_channel(oid)) == 0
 
 
 # ---------- issues ----------

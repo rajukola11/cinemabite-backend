@@ -214,5 +214,5 @@ async def create_issue(db: AsyncSession, order: Order, req: CreateIssueRequest) 
     await db.commit()
     await db.refresh(issue)
     # The staff board shows open issues on the order card.
-    broker.publish(cinema_channel(order.cinema_id), {"type": "order", "order_id": str(order.id)})
+    await broker.publish(cinema_channel(order.cinema_id), {"type": "order", "order_id": str(order.id)})
     return issue

@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from app.api.deps import AuthorizedOrder, CurrentSession, DbSession, Now
 from app.core.config import settings
+from app.core.ratelimit import limit
 from app.core.security import order_access_token
 from app.db.session import SessionLocal
 from app.models.enums import TERMINAL_STATUSES
@@ -22,7 +23,7 @@ from app.schemas.orders import (
 )
 from app.services import orders as order_service
 from app.services import payments
-from app.services.events import broker
+from app.services.events import broker, order_channel
 
 router = APIRouter(tags=["orders"])
 
@@ -42,7 +43,7 @@ IdempotencyKey = Annotated[
     response_model=CreateOrderResponse,
     status_code=status.HTTP_201_CREATED,
     responses={200: {"description": "Replay of an earlier request with the same Idempotency-Key"}}
-    | error_responses(401, 409, 422),
+    | error_responses(401, 409, 422, 429),
 )
 async def create_order(
     body: CreateOrderRequest,
@@ -54,6 +55,7 @@ async def create_order(
 ) -> CreateOrderResponse:
     """Prices, VAT and totals are computed here from the database. The client only sends
     product IDs, variant IDs and quantities, never prices."""
+    await limit(f"orders-session:{ctx.session.id}", max_hits=10, window=60)
     order, created = await order_service.create_order(db, ctx, body, idempotency_key, now)
     if not created:
         response.status_code = status.HTTP_200_OK
@@ -100,7 +102,7 @@ async def order_events(order: AuthorizedOrder, request: Request, db: DbSession) 
 
     async def stream() -> AsyncIterator[str]:
         # Subscribe before reading the snapshot, so no change can slip in between.
-        async with broker.subscribe(order_id) as queue:
+        async with broker.subscribe(order_channel(order_id)) as queue:
             yield "retry: 3000\n\n"
             current = await _snapshot(order_id)
             yield _sse(current)
@@ -143,5 +145,6 @@ def _sse(order: OrderOut) -> str:
     responses=error_responses(404, 422, 429),
 )
 async def create_issue(body: CreateIssueRequest, order: AuthorizedOrder, db: DbSession) -> IssueOut:
+    await limit(f"issues-order:{order.id}", max_hits=5, window=60)
     issue = await order_service.create_issue(db, order, body)
     return IssueOut.model_validate(issue)
